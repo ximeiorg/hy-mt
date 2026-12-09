@@ -1,9 +1,9 @@
 [package]
 name = "hy-mt"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.82"
-description = "Rust inference for Tencent Hunyuan MT translation models (HY-MT1.5 / Hy-MT3, 1.8B & 7B, bf16 & FP8), on candle"
+description = "Rust inference for Tencent Hunyuan MT translation models (HY-MT1.5 / Hy-MT3, 1.8B & 7B, bf16 / FP8 / GGUF), on candle"
 authors = ["kingzcheung"]
 license = "MIT"
 repository = "https://github.com/ximeiorg/hy-mt"

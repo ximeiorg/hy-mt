@@ -8,7 +8,9 @@
 一套引擎覆盖整个 dense 家族（HY-MT1.5 / Hy-MT2 / Hy-MT3，1.8B / 7B，bf16 / FP8），
 无需 Python、PyTorch、transformers。
 
-* 直接加载官方 `*-FP8`（compressed-tensors）与 bf16 权重，加载时反量化到 f16/bf16/f32
+* 直接加载官方 `*-FP8`（compressed-tensors）、bf16 以及 **GGUF** 权重，加载时反量化到
+  f16/bf16/f32；GGUF 自带 `config.json` 与分词器（`Q2_0C`、`STQ1_0`、`Q6_K`、`Q8_0`、
+  `Q4_0`、`Q4_1` 等 block 格式）
 * Apple Metal、CUDA、CPU（Accelerate / MKL）后端，feature 可叠加、运行时选设备
 * 两套 chat 模板族自适应：1.8B 的 `<｜hy_…｜>` 与 7B 的 `<|startoftext|>` / `<|extra_N|>`
 * KV cache + 增量 detokenizer，流式输出不会切断多字节字符
@@ -46,16 +48,20 @@
 | 模型 | 量化 | 状态 |
 |---|---|---|
 | `Hy-MT2-1.8B-2Bit-GGUF` | `Q2_0C`（2.03 bpw）+ `Q6_K` embedding | ✅ 端到端实测通过 |
+| `Hy-MT2-1.8B-1.25Bit-GGUF` | `STQ1_0`（1.31 bpw）+ `Q6_K` embedding | ✅ 端到端实测通过 |
+| `HY-MT1.5-1.8B-1.25bit-GGUF` | `STQ1_0`（1.31 bpw）+ `Q6_K` embedding | ✅ 端到端实测通过 |
 | `Hy-MT2-1.8B-GGUF`（Q8 / Q6_K / Q4 版本） | `Q8_0`、`Q4_0`、`Q4_1`、`Q6_K` | ✅ 同一代码路径 |
 
-支持的 ggml 类型：`F32`、`F16`、`BF16`、`Q4_0`、`Q4_1`、`Q8_0`、`Q6_K` 以及
+支持的 ggml 类型：`F32`、`F16`、`BF16`、`Q4_0`、`Q4_1`、`Q8_0`、`Q6_K`、
 `Q2_0C`（AngelSlim 的 2-bit "STQ" 格式，见
-[llama.cpp PR #19357](https://github.com/ggml-org/llama.cpp/pull/19357)）。IQ 系列
+[llama.cpp PR #19357](https://github.com/ggml-org/llama.cpp/pull/19357)）以及
+`STQ1_0`（1.25-bit 版本的 1.3125 bpw 三值格式，见
+[PR #22836](https://github.com/ggml-org/llama.cpp/pull/22836)）。IQ 系列
 （`IQ2_XXS`、`IQ4_XS` 等）未实现，会给出明确报错而不是错误解码。
 
 加载时会反量化成稠密权重（candle 的 matmul 只能吃稠密张量）：2-bit 1.8B（磁盘 600MB）
-展开后约 3.6GB（GGUF 默认 f16）或 7.2GB（`.dtype(DType::F32)`）。文件本身用 mmap
-打开，同一时刻只分配正在转换的那个张量。
+和 1.25-bit（460MB）展开后都约 3.6GB（GGUF 默认 f16）或 7.2GB（`.dtype(DType::F32)`）。
+文件本身用 mmap 打开，同一时刻只分配正在转换的那个张量。
 
 ```bash
 # 查看元数据、张量类型分布和重建后的 tokenizer
@@ -66,15 +72,30 @@ cargo run --release --example translate -- \
     --model /models/Hy-MT2-1.8B-2Bit-GGUF --target en --text "今天天气真好。"
 ```
 
+### 低比特 safetensors 发布
+
+AngelSlim 给 1.8B 系列出的低比特权重（SEQ 2-bit，量化值 `{-1.5, -0.5, 0.5,
+1.5}`）是以**反量化后的 bf16 safetensors** 形式发布的，所以走现有 checkpoint
+路径、不需要改代码：`Hy-MT1.5-1.8B-2bit` 就是一个 3.6 GB 的 `model.safetensors`
++ `tokenizer.json` 目录，运行方式与 `Hy-MT1.5-1.8B` 完全相同（README 里的 574 MB
+指的是打包后的 GGUF / 端侧运行时，不是这个文件）。✅ 端到端实测通过。建议用
+`--dtype f16`（或 `Translator::builder(dir).dtype(DType::F16)`）保持 3.6 GB；
+默认的 f32 会展开到 7.2 GB。
+
+```bash
+cargo run --release --example translate -- \
+    --model /models/Hy-MT1.5-1.8B-2bit --dtype f16 --target en --text "今天天气真好。"
+```
+
 ## 安装
 
 ```toml
 [dependencies]
-hy-mt = "0.2"
+hy-mt = "0.3"
 
 # 按需选一个后端（feature 可叠加，设备在运行时挑）
-# hy-mt = { version = "0.2", features = ["metal"] }
-# hy-mt = { version = "0.2", features = ["cuda"] }
+# hy-mt = { version = "0.3", features = ["metal"] }
+# hy-mt = { version = "0.3", features = ["cuda"] }
 ```
 
 构建本仓库：

@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use memmap2::Mmap;
 
 use crate::error::{Error, Result};
-use dequant::GgmlType;
+pub use dequant::GgmlType;
 
 /// A metadata value.
 #[derive(Debug, Clone, PartialEq)]

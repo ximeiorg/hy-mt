@@ -14,11 +14,15 @@
 //! | `Hunyuan-MT-7B`, `HY-MT1.5-7B`, `Hy-MT3-7B` (+FP8) | dense | 128k / `Hunyuan7B` | bf16, FP8 |
 //! | `Hy-MT3-30B-A3B` (+FP8) | MoE | 128k / `Hunyuan7B` | not implemented yet |
 //! | `Hy-MT2-1.8B-2Bit-GGUF` | dense | 120 818 / `Hy18B` | GGUF, `Q2_0C` + `Q6_K` |
+//! | `Hy-MT2-1.8B-1.25Bit-GGUF` | dense | 120 818 / `Hy18B` | GGUF, `STQ1_0` + `Q6_K` |
+//! | `HY-MT1.5-1.8B-1.25bit-GGUF` | dense | 120 818 / `Hy18B` | GGUF, `STQ1_0` + `Q6_K` |
 //! | `Hy-MT2-1.8B-GGUF` | dense | 120 818 / `Hy18B` | GGUF, `Q8_0` / `Q4_0` / `Q4_1` / `Q6_K` |
 //!
 //! What changes between generations is the *checkpoint* (sizes, vocabulary,
 //! quantization), never the code path — `config.json` (or, for a GGUF
-//! checkpoint, the GGUF metadata) drives everything.
+//! checkpoint, the GGUF metadata) drives everything. AngelSlim's low-bit
+//! releases (`Hy-MT1.5-1.8B-2bit`, …) are published dequantised as bf16
+//! safetensors, so they need no special handling at all.
 //!
 //! ## Two APIs, one engine
 //!
@@ -60,11 +64,11 @@
 //!
 //! * FP8 (`compressed-tensors`, per-tensor `weight_scale`) dequantisation at
 //!   load time, plus bf16 / f16 / f32 checkpoints and sharded safetensors.
-//! * GGUF checkpoints ([`gguf`]): the container is parsed directly, `Q2_0C`
-//!   (AngelSlim's 2-bit STQ format) / `Q6_K` / `Q8_0` / `Q4_0` / `Q4_1` blocks
-//!   are dequantised at load time, and both the configuration and the BPE
-//!   tokenizer are rebuilt from the file — a GGUF directory needs neither
-//!   `config.json` nor `tokenizer.json`.
+//! * GGUF checkpoints ([`gguf`]): the container is parsed directly, and the
+//!   `Q2_0C` (2-bit STQ), `STQ1_0` (1.25-bit ternary), `Q6_K`, `Q8_0`, `Q4_0`
+//!   and `Q4_1` block formats are dequantised at load time. Both the
+//!   configuration and the BPE tokenizer are rebuilt from the file, so a GGUF
+//!   directory needs neither `config.json` nor `tokenizer.json`.
 //! * RoPE with the `ntk_alpha` base stretch used by the whole family
 //!   (`base = theta * alpha ** (dim / (dim - 2))`) and dynamic-NTK fallback.
 //! * GQA attention, per-head QK-RMSNorm **after** RoPE (the reference order),

@@ -9,8 +9,9 @@ Rust inference for Tencent Hunyuan's **MT translation models**, built on
 family (HY-MT1.5 / Hy-MT2 / Hy-MT3, 1.8B / 7B, bf16 / FP8) — no Python, PyTorch or
 transformers required.
 
-* Loads the official `*-FP8` (compressed-tensors) and bf16 checkpoints, dequantising
-  to f16/bf16/f32 at load time
+* Loads the official `*-FP8` (compressed-tensors), bf16 and **GGUF** checkpoints,
+  dequantising to f16/bf16/f32 at load time; GGUF brings its own `config.json` and
+  tokenizer (`Q2_0C`, `STQ1_0`, `Q6_K`, `Q8_0`, `Q4_0`, `Q4_1` blocks).
 * Apple Metal, CUDA and CPU (Accelerate / MKL) backends; features are additive and
   the device is chosen at runtime
 * Both chat template families, auto-detected: `<｜hy_…｜>` for 1.8B, `<|startoftext|>` /
@@ -56,18 +57,23 @@ the BPE vocabulary are read from the GGUF metadata.
 | checkpoint | quantisation | status |
 |---|---|---|
 | `Hy-MT2-1.8B-2Bit-GGUF` | `Q2_0C` (2.03 bpw) + `Q6_K` embedding | ✅ verified end to end |
+| `Hy-MT2-1.8B-1.25Bit-GGUF` | `STQ1_0` (1.31 bpw) + `Q6_K` embedding | ✅ verified end to end |
+| `HY-MT1.5-1.8B-1.25bit-GGUF` | `STQ1_0` (1.31 bpw) + `Q6_K` embedding | ✅ verified end to end |
 | `Hy-MT2-1.8B-GGUF` (Q8 / Q6_K / Q4 releases) | `Q8_0`, `Q4_0`, `Q4_1`, `Q6_K` | ✅ same code path |
 
-Supported ggml types: `F32`, `F16`, `BF16`, `Q4_0`, `Q4_1`, `Q8_0`, `Q6_K` and
+Supported ggml types: `F32`, `F16`, `BF16`, `Q4_0`, `Q4_1`, `Q8_0`, `Q6_K`,
 `Q2_0C` — AngelSlim's 2-bit "STQ" format, see
-[llama.cpp PR #19357](https://github.com/ggml-org/llama.cpp/pull/19357). IQ-quants
+[llama.cpp PR #19357](https://github.com/ggml-org/llama.cpp/pull/19357) — and
+`STQ1_0`, the 1.3125 bpw ternary format of the 1.25-bit release
+([PR #22836](https://github.com/ggml-org/llama.cpp/pull/22836)). IQ-quants
 (`IQ2_XXS`, `IQ4_XS`, ...) are not implemented and are rejected with an explicit
 error instead of being mis-decoded.
 
 Tensors are dequantised to dense weights at load time, which is what candle's
-matmuls consume: the 2-bit 1.8B file (600 MB on disk) becomes ~3.6 GB in f16 (the default
-for GGUF) or ~7.2 GB in f32 (`.dtype(DType::F32)`). The
-file itself is memory mapped and only the tensor being converted is allocated.
+matmuls consume: the 2-bit 1.8B file (600 MB on disk) and the 1.25-bit one
+(460 MB) both become ~3.6 GB in f16 (the default for GGUF) or ~7.2 GB in f32
+(`.dtype(DType::F32)`). The file itself is memory mapped and only the tensor being
+converted is allocated.
 
 ```bash
 # inspect metadata, tensor types and the rebuilt tokenizer
@@ -78,15 +84,31 @@ cargo run --release --example translate -- \
     --model /models/Hy-MT2-1.8B-2Bit-GGUF --target en --text "今天天气真好。"
 ```
 
+### Quantised safetensors releases
+
+AngelSlim's low-bit weights for the 1.8B family (SEQ 2-bit, `{-1.5, -0.5, 0.5,
+1.5}`) are published **dequantised** to `bf16` safetensors, so they load through
+the normal checkpoint path with no code change: `Hy-MT1.5-1.8B-2bit` is a 3.6 GB
+`model.safetensors` + `tokenizer.json` directory and runs exactly like
+`Hy-MT1.5-1.8B` (the 574 MB figure refers to the packed GGUF / on-device
+runtime, not to this file). ✅ verified end to end. Pass `--dtype f16` (or
+`Translator::builder(dir).dtype(DType::F16)`) to keep it at 3.6 GB — the default
+f32 expands the same weights to 7.2 GB.
+
+```bash
+cargo run --release --example translate -- \
+    --model /models/Hy-MT1.5-1.8B-2bit --dtype f16 --target en --text "今天天气真好。"
+```
+
 ## Install
 
 ```toml
 [dependencies]
-hy-mt = "0.2"
+hy-mt = "0.3"
 
 # pick one backend (features are additive, the device is chosen at runtime)
-# hy-mt = { version = "0.2", features = ["metal"] }
-# hy-mt = { version = "0.2", features = ["cuda"] }
+# hy-mt = { version = "0.3", features = ["metal"] }
+# hy-mt = { version = "0.3", features = ["cuda"] }
 ```
 
 Building the repository:
