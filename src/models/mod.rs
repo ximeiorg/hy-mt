@@ -224,7 +224,15 @@ pub fn default_device() -> Result<Device> {
 /// `Hy-MT3-1.8B-FP8`, `Hy-MT3-7B`, `Hy-MT3-7B-FP8`, ...
 pub fn load_model(dir: impl AsRef<Path>, opts: &ModelOptions) -> Result<Box<dyn CausalLm>> {
     let dir = dir.as_ref();
-    let cfg = Config::from_dir(dir)?;
+    // A GGUF directory has no `config.json`: derive the configuration from the
+    // checkpoint metadata instead.
+    let cfg = match Config::from_dir(dir) {
+        Ok(cfg) => cfg,
+        Err(err) => match crate::gguf::find_gguf(dir)? {
+            Some(path) => Config::from_gguf(&crate::gguf::GgufFile::open(path)?)?,
+            None => return Err(err),
+        },
+    };
     let arch = cfg.architectures.first().cloned().unwrap_or_default();
     let model_type = cfg.model_type.clone().unwrap_or_default();
     match (model_type.as_str(), arch.as_str()) {

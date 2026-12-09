@@ -28,7 +28,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::nn::{Linear, RmsNorm};
 use crate::rope::RotaryEmb;
-use crate::weights::WeightSource;
+use crate::weights::{self, Weights};
 
 /// One pre-norm transformer block.
 #[derive(Debug)]
@@ -41,7 +41,7 @@ pub struct DecoderLayer {
 
 impl DecoderLayer {
     fn load(
-        weights: &WeightSource,
+        weights: &dyn Weights,
         prefix: &str,
         cfg: &Config,
         dtype: DType,
@@ -107,7 +107,6 @@ impl HunyuanDense {
     /// Loads a dense checkpoint directory.
     pub fn load(dir: impl AsRef<Path>, cfg: Config, opts: &ModelOptions) -> Result<Self> {
         let dir = dir.as_ref();
-        let dtype = opts.resolved_dtype();
         let device = opts.device.clone();
         let hidden = cfg.hidden_size;
 
@@ -116,16 +115,30 @@ impl HunyuanDense {
                 eprintln!("[hy_mt] {msg}");
             }
         };
+        let weights = weights::open(dir)?;
+        // GGUF checkpoints expand to ~4x their on-disk size once dequantised;
+        // prefer the dtype suggested by the container (f16 for GGUF) over the
+        // device default so that the 2-bit 1.8B release stays compact.
+        let dtype = match opts.dtype {
+            Some(dtype) => dtype,
+            None => weights
+                .suggested_dtype()
+                .unwrap_or_else(|| opts.resolved_dtype()),
+        };
         log(format!(
-            "opening weights in {} ({dtype:?} on {:?})",
+            "opening {} ({} tensors{})",
             dir.display(),
-            device
+            weights.len(),
+            if weights.quantized() {
+                ", quantised"
+            } else {
+                ""
+            },
         ));
-        let weights = WeightSource::open(dir)?;
-        log(format!("{} tensors found", weights.len()));
+        log(format!("weight dtype {dtype:?} on {device:?}"));
 
         let embed_name = "model.embed_tokens.weight";
-        let shape = weights.shape(embed_name)?.to_vec();
+        let shape = weights.shape(embed_name)?;
         if shape != [cfg.vocab_size, hidden] {
             return Err(Error::invalid_arg(format!(
                 "unexpected embedding shape {shape:?}, expected [{}, {}]",
@@ -138,7 +151,7 @@ impl HunyuanDense {
         let mut layers = Vec::with_capacity(cfg.num_hidden_layers);
         for i in 0..cfg.num_hidden_layers {
             let prefix = format!("model.layers.{i}");
-            layers.push(DecoderLayer::load(&weights, &prefix, &cfg, dtype, &device)?);
+            layers.push(DecoderLayer::load(&*weights, &prefix, &cfg, dtype, &device)?);
             log(format!("layer {}/{} loaded", i + 1, cfg.num_hidden_layers));
         }
 

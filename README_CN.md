@@ -38,6 +38,34 @@
 | The committee approved the budget after a lengthy debate. (→zh) | 在长时间的讨论之后，委员会最终批准了这份预算方案。 | 经过长时间的讨论，委员会通过了预算。 | 委员会经过长时间辩论后批准了预算。 |
 | 混元大模型支持 102 种语言的互译。(→en) | The Hunyuan Large Model supports translation between 102 languages. | Hunyuan large model supports translation between 102 languages. | The Hunyuan large model supports mutual translation in 102 languages. |
 
+### GGUF 模型
+
+目录里只要有一个 `.gguf` 文件就能直接用同一套 API：**不需要** `config.json` 和
+`tokenizer.json`，架构超参和 BPE 词表都从 GGUF 元数据里重建。
+
+| 模型 | 量化 | 状态 |
+|---|---|---|
+| `Hy-MT2-1.8B-2Bit-GGUF` | `Q2_0C`（2.03 bpw）+ `Q6_K` embedding | ✅ 端到端实测通过 |
+| `Hy-MT2-1.8B-GGUF`（Q8 / Q6_K / Q4 版本） | `Q8_0`、`Q4_0`、`Q4_1`、`Q6_K` | ✅ 同一代码路径 |
+
+支持的 ggml 类型：`F32`、`F16`、`BF16`、`Q4_0`、`Q4_1`、`Q8_0`、`Q6_K` 以及
+`Q2_0C`（AngelSlim 的 2-bit "STQ" 格式，见
+[llama.cpp PR #19357](https://github.com/ggml-org/llama.cpp/pull/19357)）。IQ 系列
+（`IQ2_XXS`、`IQ4_XS` 等）未实现，会给出明确报错而不是错误解码。
+
+加载时会反量化成稠密权重（candle 的 matmul 只能吃稠密张量）：2-bit 1.8B（磁盘 600MB）
+展开后约 3.6GB（GGUF 默认 f16）或 7.2GB（`.dtype(DType::F32)`）。文件本身用 mmap
+打开，同一时刻只分配正在转换的那个张量。
+
+```bash
+# 查看元数据、张量类型分布和重建后的 tokenizer
+cargo run --release --example gguf_info -- /models/Hy-MT2-1.8B-2Bit-GGUF
+
+# 与 safetensors 权重完全相同的翻译 API
+cargo run --release --example translate -- \
+    --model /models/Hy-MT2-1.8B-2Bit-GGUF --target en --text "今天天气真好。"
+```
+
 ## 安装
 
 ```toml
@@ -213,6 +241,10 @@ cargo test --features metal
 # 端到端（会加载真实权重；建议串行，避免同时驻留多份模型）
 HYMT_MODEL_DIRS=/path/HY-MT1.5-1.8B-FP8:/path/Hy-MT2-1.8B-FP8:/path/Hy-MT3-1.8B-FP8 \
   cargo test --release --features metal --test model -- --test-threads=1 --nocapture
+
+# GGUF：元数据 + tokenizer 测试（文件不存在时自动跳过），完整 1.8B 翻译用 --ignored
+HYMT_GGUF_DIR=/path/Hy-MT2-1.8B-2Bit-GGUF \
+  cargo test --release --test gguf -- --include-ignored --nocapture
 ```
 
 ## 从 0.1 升级

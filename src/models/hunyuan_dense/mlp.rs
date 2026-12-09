@@ -5,7 +5,7 @@ use candle_core::{DType, Device, Result as CandleResult, Tensor};
 use crate::config::Config;
 use crate::error::Result;
 use crate::nn::Linear;
-use crate::weights::WeightSource;
+use crate::weights::Weights;
 
 /// Position-wise feed-forward block.
 ///
@@ -21,7 +21,7 @@ pub struct Mlp {
 impl Mlp {
     /// Loads `layers.{i}.mlp.*` from the checkpoint.
     pub fn load(
-        weights: &WeightSource,
+        weights: &dyn Weights,
         prefix: &str,
         cfg: &Config,
         dtype: DType,

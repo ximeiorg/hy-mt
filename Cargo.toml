@@ -17,6 +17,7 @@ include = [
     "src/**/*.rs",
     "examples/**/*.rs",
     "tests/**/*.rs",
+    "tests/data/*",
     "Cargo.toml",
     "README.md",
     "README_CN.md",

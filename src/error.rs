@@ -23,11 +23,14 @@ pub enum Error {
     #[error("unsupported model: {0}")]
     Unsupported(String),
 
-    #[error("missing tensor '{0}' in the safetensors files")]
+    #[error("missing tensor '{0}' in the checkpoint")]
     MissingTensor(String),
 
     #[error("invalid safetensors file '{path}': {reason}")]
     InvalidSafetensors { path: String, reason: String },
+
+    #[error("invalid gguf file '{path}': {reason}")]
+    InvalidGguf { path: String, reason: String },
 
     #[error("invalid argument: {0}")]
     InvalidArgument(String),
@@ -43,6 +46,13 @@ impl Error {
 
     pub(crate) fn unsupported(msg: impl Into<String>) -> Self {
         Error::Unsupported(msg.into())
+    }
+
+    pub(crate) fn invalid_gguf(path: impl AsRef<std::path::Path>, reason: impl Into<String>) -> Self {
+        Error::InvalidGguf {
+            path: path.as_ref().display().to_string(),
+            reason: reason.into(),
+        }
     }
 }
 

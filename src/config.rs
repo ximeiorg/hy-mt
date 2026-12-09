@@ -332,14 +332,43 @@ impl GenerationDefaults {
 }
 
 impl GenerationDefaults {
-    /// Loads `generation_config.json`, returning `Default` when absent.
+    /// Loads `generation_config.json`, falling back to the sampling parameters
+    /// embedded in a GGUF checkpoint, and returns `Default` when neither
+    /// exists.
     pub fn from_dir(dir: impl AsRef<Path>) -> Result<Self> {
-        let path = dir.as_ref().join("generation_config.json");
-        if !path.is_file() {
-            return Ok(Self::default());
+        let dir = dir.as_ref();
+        let path = dir.join("generation_config.json");
+        if path.is_file() {
+            let raw = std::fs::read_to_string(&path)?;
+            return Ok(serde_json::from_str(&raw)?);
         }
-        let raw = std::fs::read_to_string(&path)?;
-        Ok(serde_json::from_str(&raw)?)
+        if let Some(path) = crate::gguf::find_gguf(dir)? {
+            let file = crate::gguf::GgufFile::open(path)?;
+            return Ok(Self::from_gguf(&file));
+        }
+        Ok(Self::default())
+    }
+
+    /// Reads the sampling recommendation stored by llama.cpp-style exporters
+    /// (`general.sampling.*`).
+    pub fn from_gguf(file: &crate::gguf::GgufFile) -> Self {
+        Self {
+            temperature: file.meta_f64("general.sampling.temp"),
+            top_p: file.meta_f64("general.sampling.top_p"),
+            top_k: file
+                .meta_u64("general.sampling.top_k")
+                .map(|v| v as usize),
+            repetition_penalty: None,
+            eos_token_id: file
+                .meta_u64("tokenizer.ggml.eos_token_id")
+                .map(|v| EosIds::One(v as u32)),
+            bos_token_id: file
+                .meta_u64("tokenizer.ggml.bos_token_id")
+                .map(|v| v as u32),
+            pad_token_id: file
+                .meta_u64("tokenizer.ggml.padding_token_id")
+                .map(|v| v as u32),
+        }
     }
 }
 

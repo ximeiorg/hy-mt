@@ -1,4 +1,5 @@
-//! Loading of `.safetensors` weights, including FP8 dequantisation.
+//! The container agnostic [`Weights`] trait and its `.safetensors`
+//! implementation (including FP8 dequantisation).
 //!
 //! The Hy-MT3 `-FP8` checkpoints store each `Linear` weight as
 //! `float8_e4m3fn` with a per-tensor `weight_scale` (and an `input_scale`
@@ -12,6 +13,10 @@
 //! This is the "weight-only" variant of the reference kernel. It is slightly
 //! *more* accurate than the W8A8 reference (activations stay in f16) and it
 //! makes every forward pass use plain dense matmuls.
+//!
+//! [`open`] picks the implementation for a model directory: `.safetensors`
+//! files win, a lone `.gguf` checkpoint falls back to
+//! [`crate::gguf::weights::GgufSource`].
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,7 +30,7 @@ use crate::nn::Linear;
 use crate::safetensors_file::{Entry, SafetensorsFile, SrcDtype};
 
 /// Element types we produce on the CPU before moving to the device.
-trait Cast: candle_core::WithDType + Copy {
+pub(crate) trait Cast: candle_core::WithDType + Copy {
     fn cast(v: f32) -> Self;
 }
 
@@ -205,7 +210,77 @@ fn build<D: Cast>(
     Ok(Tensor::from_vec(data, shape.to_vec(), &Device::Cpu)?)
 }
 
-/// All safetensors files of a model directory, addressable by tensor name.
+/// A read-only collection of model tensors.
+///
+/// Implemented by [`WeightSource`] (`.safetensors`) and by
+/// [`crate::gguf::weights::GgufSource`] (`.gguf`), so that model code does not
+/// need to know which container the checkpoint uses.
+pub trait Weights: std::fmt::Debug + Send + Sync {
+    /// Number of tensors.
+    fn len(&self) -> usize;
+
+    /// Whether no tensor is available.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether the checkpoint contains `name`.
+    fn contains(&self, name: &str) -> bool;
+
+    /// Reads a tensor as `dst` dtype, applying `{name}_scale` when present.
+    fn tensor(&self, name: &str, dst: DType, device: &Device) -> Result<Tensor>;
+
+    /// Reads a tensor without applying any `_scale` companion.
+    fn tensor_raw(&self, name: &str, dst: DType, device: &Device) -> Result<Tensor>;
+
+    /// Reads a scalar stored as any small tensor.
+    fn scalar(&self, name: &str) -> Result<f32>;
+
+    /// Reads a tensor as a `Vec<f32>` on the host.
+    fn vector(&self, name: &str) -> Result<Vec<f32>>;
+
+    /// Shape of a tensor in torch order (outermost dimension first).
+    fn shape(&self, name: &str) -> Result<Vec<usize>>;
+
+    /// Whether the tensors are stored quantised (GGUF block formats).
+    fn quantized(&self) -> bool {
+        false
+    }
+
+    /// A dtype that suits this container when the caller does not choose one.
+    fn suggested_dtype(&self) -> Option<DType> {
+        None
+    }
+
+    /// Builds a bias-free (or biased) linear layer, transposing the weight so
+    /// that the forward pass is a single `x @ w` matmul.
+    fn linear(
+        &self,
+        prefix: &str,
+        dst: DType,
+        device: &Device,
+        with_bias: bool,
+    ) -> Result<Linear> {
+        let weight_name = format!("{prefix}.weight");
+        let shape = self.shape(&weight_name)?;
+        if shape.len() != 2 {
+            return Err(Error::invalid_arg(format!(
+                "'{weight_name}' should be 2-D, got {shape:?}"
+            )));
+        }
+        let weight = self.tensor(&weight_name, dst, device)?;
+        // (out, in) -> (in, out) so that forward is `x.matmul(w)`.
+        let weight = weight.t()?.contiguous()?;
+        let bias = if with_bias && self.contains(&format!("{prefix}.bias")) {
+            Some(self.tensor(&format!("{prefix}.bias"), dst, device)?)
+        } else {
+            None
+        };
+        Ok(Linear::new(weight, bias))
+    }
+}
+
+/// All `.safetensors` files of a model directory, addressable by tensor name.
 #[derive(Debug)]
 pub struct WeightSource {
     dir: PathBuf,
@@ -347,30 +422,65 @@ impl WeightSource {
             .ok_or_else(|| Error::MissingTensor(name.to_string()))
     }
 
-    /// Builds a bias-free (or biased) linear layer, transposing the weight so
-    /// that the forward pass is a single `x @ w` matmul.
-    pub fn linear(
-        &self,
-        prefix: &str,
-        dst: DType,
-        device: &Device,
-        with_bias: bool,
-    ) -> Result<Linear> {
-        let weight_name = format!("{prefix}.weight");
-        let shape = self.shape(&weight_name)?.to_vec();
-        if shape.len() != 2 {
-            return Err(Error::invalid_arg(format!(
-                "'{weight_name}' should be 2-D, got {shape:?}"
-            )));
-        }
-        let weight = self.tensor(&weight_name, dst, device)?;
-        // (out, in) -> (in, out) so that forward is `x.matmul(w)`.
-        let weight = weight.t()?.contiguous()?;
-        let bias = if with_bias && self.contains(&format!("{prefix}.bias")) {
-            Some(self.tensor(&format!("{prefix}.bias"), dst, device)?)
-        } else {
-            None
-        };
-        Ok(Linear::new(weight, bias))
+}
+
+impl Weights for WeightSource {
+    fn len(&self) -> usize {
+        self.index.len()
     }
+
+    fn contains(&self, name: &str) -> bool {
+        self.index.contains_key(name)
+    }
+
+    fn tensor(&self, name: &str, dst: DType, device: &Device) -> Result<Tensor> {
+        WeightSource::tensor(self, name, dst, device)
+    }
+
+    fn tensor_raw(&self, name: &str, dst: DType, device: &Device) -> Result<Tensor> {
+        WeightSource::tensor_raw(self, name, dst, device)
+    }
+
+    fn scalar(&self, name: &str) -> Result<f32> {
+        WeightSource::scalar(self, name)
+    }
+
+    fn vector(&self, name: &str) -> Result<Vec<f32>> {
+        WeightSource::vector(self, name)
+    }
+
+    fn shape(&self, name: &str) -> Result<Vec<usize>> {
+        WeightSource::shape(self, name).map(<[usize]>::to_vec)
+    }
+}
+
+/// Opens the checkpoint in `dir`, whichever container it uses.
+///
+/// A directory holding `*.safetensors` files is loaded as a safetensors
+/// checkpoint; otherwise its single `*.gguf` file is used.
+pub fn open(dir: impl AsRef<Path>) -> Result<Box<dyn Weights>> {
+    let dir = dir.as_ref();
+    if has_safetensors(dir)? {
+        return Ok(Box::new(WeightSource::open(dir)?));
+    }
+    if crate::gguf::is_gguf_dir(dir) {
+        return Ok(Box::new(crate::gguf::weights::GgufSource::open_dir(dir)?));
+    }
+    Err(Error::InvalidModelDir {
+        dir: dir.display().to_string(),
+        reason: "neither *.safetensors nor a *.gguf file found".into(),
+    })
+}
+
+fn has_safetensors(dir: &Path) -> Result<bool> {
+    if dir.is_file() {
+        return Ok(dir.extension().and_then(|e| e.to_str()) == Some("safetensors"));
+    }
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("safetensors") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

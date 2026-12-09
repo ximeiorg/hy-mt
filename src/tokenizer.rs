@@ -62,66 +62,89 @@ pub struct Tokenizer {
 }
 
 impl Tokenizer {
-    /// Loads `tokenizer.json` from a model directory.
+    /// Loads the tokenizer of a model directory.
+    ///
+    /// A `tokenizer.json` wins; when the directory only holds a `.gguf`
+    /// checkpoint (the GGUF releases ship no `tokenizer.json`), the vocabulary
+    /// is rebuilt from the GGUF metadata.
     pub fn from_dir(dir: impl AsRef<Path>) -> Result<Self> {
         let dir = dir.as_ref();
         let path = dir.join("tokenizer.json");
-        if !path.is_file() {
-            return Err(Error::InvalidModelDir {
-                dir: dir.display().to_string(),
-                reason: "tokenizer.json not found".into(),
-            });
+        if path.is_file() {
+            return Self::from_file(&path);
         }
-        Self::from_file(&path)
+        if let Some(gguf) = crate::gguf::find_gguf(dir)? {
+            let file = crate::gguf::GgufFile::open(&gguf)?;
+            return crate::gguf::tokenizer::load(&file);
+        }
+        Err(Error::InvalidModelDir {
+            dir: dir.display().to_string(),
+            reason: "neither tokenizer.json nor a *.gguf checkpoint found".into(),
+        })
     }
 
     /// Loads a `tokenizer.json` file.
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self> {
-        let mut inner = HfTokenizer::from_file(path.as_ref())
+        let inner = HfTokenizer::from_file(path.as_ref())
             .map_err(|e| Error::Tokenizer(format!("cannot load tokenizer.json: {e}")))?;
+        Self::from_hf(inner)
+    }
+
+    /// Wraps an already built HuggingFace tokenizer.
+    ///
+    /// Used by the GGUF loader, which rebuilds the BPE vocabulary from the
+    /// checkpoint metadata.
+    pub fn from_hf(mut inner: HfTokenizer) -> Result<Self> {
         // The checkpoints ship truncation/padding settings intended for batched
         // training (Hy-MT3-1.8B declares `padding: Fixed(8192)`); for inference
         // we want full control over the sequence, so both are disabled.
         let _ = inner.with_truncation(None);
         let _ = inner.with_padding(None);
-
-        let id = |name: &str| inner.token_to_id(name);
-        let family = ChatFormat::from_vocab(id);
-        let special = match family {
-            Some(ChatFormat::Hy18B) => SpecialTokens {
-                family,
-                bos: id(chat::HY_BOS),
-                eos: id(chat::HY_EOS),
-                pad: id(chat::HY_PAD),
-                user: id(chat::HY_USER),
-                assistant: id(chat::HY_ASSISTANT),
-                sys_end: id(chat::HY_SYS_END),
-                no_gen: id(chat::HY_NO_GEN),
-            },
-            Some(ChatFormat::Hunyuan7B) => SpecialTokens {
-                family,
-                bos: id(chat::H7_BOS),
-                eos: id(chat::H7_EOS),
-                pad: id(chat::H7_PAD),
-                user: None,
-                assistant: id(chat::H7_ASSISTANT),
-                sys_end: id(chat::H7_SYS_END),
-                no_gen: None,
-            },
-            None => SpecialTokens {
-                family: None,
-                bos: id(chat::HY_BOS).or_else(|| id(chat::H7_BOS)),
-                eos: id(chat::HY_EOS).or_else(|| id(chat::H7_EOS)),
-                pad: id(chat::HY_PAD).or_else(|| id(chat::H7_PAD)),
-                user: id(chat::HY_USER),
-                assistant: id(chat::HY_ASSISTANT).or_else(|| id(chat::H7_ASSISTANT)),
-                sys_end: id(chat::HY_SYS_END).or_else(|| id(chat::H7_SYS_END)),
-                no_gen: id(chat::HY_NO_GEN),
-            },
-        };
+        let special = detect_special_tokens(&inner);
         Ok(Self { inner, special })
     }
 
+}
+
+/// Detects the chat markers of a vocabulary.
+fn detect_special_tokens(inner: &HfTokenizer) -> SpecialTokens {
+    let id = |name: &str| inner.token_to_id(name);
+    let family = ChatFormat::from_vocab(id);
+    match family {
+        Some(ChatFormat::Hy18B) => SpecialTokens {
+            family,
+            bos: id(chat::HY_BOS),
+            eos: id(chat::HY_EOS),
+            pad: id(chat::HY_PAD),
+            user: id(chat::HY_USER),
+            assistant: id(chat::HY_ASSISTANT),
+            sys_end: id(chat::HY_SYS_END),
+            no_gen: id(chat::HY_NO_GEN),
+        },
+        Some(ChatFormat::Hunyuan7B) => SpecialTokens {
+            family,
+            bos: id(chat::H7_BOS),
+            eos: id(chat::H7_EOS),
+            pad: id(chat::H7_PAD),
+            user: None,
+            assistant: id(chat::H7_ASSISTANT),
+            sys_end: id(chat::H7_SYS_END),
+            no_gen: None,
+        },
+        None => SpecialTokens {
+            family: None,
+            bos: id(chat::HY_BOS).or_else(|| id(chat::H7_BOS)),
+            eos: id(chat::HY_EOS).or_else(|| id(chat::H7_EOS)),
+            pad: id(chat::HY_PAD).or_else(|| id(chat::H7_PAD)),
+            user: id(chat::HY_USER),
+            assistant: id(chat::HY_ASSISTANT).or_else(|| id(chat::H7_ASSISTANT)),
+            sys_end: id(chat::HY_SYS_END).or_else(|| id(chat::H7_SYS_END)),
+            no_gen: id(chat::HY_NO_GEN),
+        },
+    }
+}
+
+impl Tokenizer {
     /// The special token ids of this model.
     pub fn special(&self) -> &SpecialTokens {
         &self.special

@@ -47,6 +47,37 @@ The same engine on three generations (greedy decoding, identical prompts):
 | The committee approved the budget after a lengthy debate. (→zh) | 在长时间的讨论之后，委员会最终批准了这份预算方案。 | 经过长时间的讨论，委员会通过了预算。 | 委员会经过长时间辩论后批准了预算。 |
 | 混元大模型支持 102 种语言的互译。(→en) | The Hunyuan Large Model supports translation between 102 languages. | Hunyuan large model supports translation between 102 languages. | The Hunyuan large model supports mutual translation in 102 languages. |
 
+### GGUF checkpoints
+
+A directory holding a single `.gguf` file works with the same API: `config.json`
+and `tokenizer.json` are **not** required, the architecture hyper-parameters and
+the BPE vocabulary are read from the GGUF metadata.
+
+| checkpoint | quantisation | status |
+|---|---|---|
+| `Hy-MT2-1.8B-2Bit-GGUF` | `Q2_0C` (2.03 bpw) + `Q6_K` embedding | ✅ verified end to end |
+| `Hy-MT2-1.8B-GGUF` (Q8 / Q6_K / Q4 releases) | `Q8_0`, `Q4_0`, `Q4_1`, `Q6_K` | ✅ same code path |
+
+Supported ggml types: `F32`, `F16`, `BF16`, `Q4_0`, `Q4_1`, `Q8_0`, `Q6_K` and
+`Q2_0C` — AngelSlim's 2-bit "STQ" format, see
+[llama.cpp PR #19357](https://github.com/ggml-org/llama.cpp/pull/19357). IQ-quants
+(`IQ2_XXS`, `IQ4_XS`, ...) are not implemented and are rejected with an explicit
+error instead of being mis-decoded.
+
+Tensors are dequantised to dense weights at load time, which is what candle's
+matmuls consume: the 2-bit 1.8B file (600 MB on disk) becomes ~3.6 GB in f16 (the default
+for GGUF) or ~7.2 GB in f32 (`.dtype(DType::F32)`). The
+file itself is memory mapped and only the tensor being converted is allocated.
+
+```bash
+# inspect metadata, tensor types and the rebuilt tokenizer
+cargo run --release --example gguf_info -- /models/Hy-MT2-1.8B-2Bit-GGUF
+
+# same translation API as the safetensors checkpoints
+cargo run --release --example translate -- \
+    --model /models/Hy-MT2-1.8B-2Bit-GGUF --target en --text "今天天气真好。"
+```
+
 ## Install
 
 ```toml
@@ -225,6 +256,11 @@ cargo test --features metal
 # end to end (loads real weights; run serially so only one model is resident)
 HYMT_MODEL_DIRS=/path/HY-MT1.5-1.8B-FP8:/path/Hy-MT2-1.8B-FP8:/path/Hy-MT3-1.8B-FP8 \
   cargo test --release --features metal --test model -- --test-threads=1 --nocapture
+
+# GGUF: metadata + tokenizer are always tested (skipped when the file is absent),
+# the full 1.8B translation is behind `--ignored`
+HYMT_GGUF_DIR=/path/Hy-MT2-1.8B-2Bit-GGUF \
+  cargo test --release --test gguf -- --include-ignored --nocapture
 ```
 
 ## Upgrading from 0.1

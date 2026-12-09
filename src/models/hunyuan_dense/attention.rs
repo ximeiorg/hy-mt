@@ -7,7 +7,7 @@ use crate::config::Config;
 use crate::error::Result;
 use crate::nn::{Linear, RmsNorm};
 use crate::rope::RotaryEmb;
-use crate::weights::WeightSource;
+use crate::weights::Weights;
 
 /// Self-attention block of one decoder layer.
 ///
@@ -32,7 +32,7 @@ pub struct Attention {
 impl Attention {
     /// Loads `layers.{i}.self_attn.*` from the checkpoint.
     pub fn load(
-        weights: &WeightSource,
+        weights: &dyn Weights,
         prefix: &str,
         cfg: &Config,
         dtype: DType,

@@ -13,9 +13,12 @@
 //! | `Hy-MT3-1.8B`, `Hy-MT3-1.8B-FP8` | dense | 120 818 / `Hy18B` | bf16, FP8 |
 //! | `Hunyuan-MT-7B`, `HY-MT1.5-7B`, `Hy-MT3-7B` (+FP8) | dense | 128k / `Hunyuan7B` | bf16, FP8 |
 //! | `Hy-MT3-30B-A3B` (+FP8) | MoE | 128k / `Hunyuan7B` | not implemented yet |
+//! | `Hy-MT2-1.8B-2Bit-GGUF` | dense | 120 818 / `Hy18B` | GGUF, `Q2_0C` + `Q6_K` |
+//! | `Hy-MT2-1.8B-GGUF` | dense | 120 818 / `Hy18B` | GGUF, `Q8_0` / `Q4_0` / `Q4_1` / `Q6_K` |
 //!
 //! What changes between generations is the *checkpoint* (sizes, vocabulary,
-//! quantization), never the code path — `config.json` drives everything.
+//! quantization), never the code path — `config.json` (or, for a GGUF
+//! checkpoint, the GGUF metadata) drives everything.
 //!
 //! ## Two APIs, one engine
 //!
@@ -57,6 +60,11 @@
 //!
 //! * FP8 (`compressed-tensors`, per-tensor `weight_scale`) dequantisation at
 //!   load time, plus bf16 / f16 / f32 checkpoints and sharded safetensors.
+//! * GGUF checkpoints ([`gguf`]): the container is parsed directly, `Q2_0C`
+//!   (AngelSlim's 2-bit STQ format) / `Q6_K` / `Q8_0` / `Q4_0` / `Q4_1` blocks
+//!   are dequantised at load time, and both the configuration and the BPE
+//!   tokenizer are rebuilt from the file — a GGUF directory needs neither
+//!   `config.json` nor `tokenizer.json`.
 //! * RoPE with the `ntk_alpha` base stretch used by the whole family
 //!   (`base = theta * alpha ** (dim / (dim - 2))`) and dynamic-NTK fallback.
 //! * GQA attention, per-head QK-RMSNorm **after** RoPE (the reference order),
@@ -66,6 +74,11 @@
 //! * The translation prompt templates documented in the model card
 //!   (default, terminology, style, personalisation, delimiters, structured
 //!   data, background), in Chinese and English.
+//!
+//! GGUF weights are expanded to dense tensors (that is what candle's matmuls
+//! consume), so the 2-bit 1.8B release (600 MB on disk) takes ~3.6 GB in f16 —
+//! the dtype [`load_model`] picks for quantised checkpoints — or ~7.2 GB if you
+//! ask for f32 explicitly.
 //!
 //! ## Backends (cargo features)
 //!
@@ -89,6 +102,7 @@ pub mod config;
 pub mod error;
 pub mod fp8;
 pub mod generation;
+pub mod gguf;
 pub mod lang;
 pub mod logits_processor;
 pub mod models;
