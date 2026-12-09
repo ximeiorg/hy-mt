@@ -12,11 +12,15 @@
 //! | `Hy-MT2-1.8B`, `Hy-MT2-1.8B-FP8` | dense | 120 818 / `Hy18B` | bf16, FP8 |
 //! | `Hy-MT3-1.8B`, `Hy-MT3-1.8B-FP8` | dense | 120 818 / `Hy18B` | bf16, FP8 |
 //! | `Hunyuan-MT-7B`, `HY-MT1.5-7B`, `Hy-MT3-7B` (+FP8) | dense | 128k / `Hunyuan7B` | bf16, FP8 |
-//! | `Hy-MT3-30B-A3B` (+FP8) | MoE | 128k / `Hunyuan7B` | not implemented yet |
+//! | `Hy-MT3-30B-A3B` (+FP8) | MoE | 128k / `Hunyuan7B` | out of scope (see below) |
 //! | `Hy-MT2-1.8B-2Bit-GGUF` | dense | 120 818 / `Hy18B` | GGUF, `Q2_0C` + `Q6_K` |
 //! | `Hy-MT2-1.8B-1.25Bit-GGUF` | dense | 120 818 / `Hy18B` | GGUF, `STQ1_0` + `Q6_K` |
 //! | `HY-MT1.5-1.8B-1.25bit-GGUF` | dense | 120 818 / `Hy18B` | GGUF, `STQ1_0` + `Q6_K` |
 //! | `Hy-MT2-1.8B-GGUF` | dense | 120 818 / `Hy18B` | GGUF, `Q8_0` / `Q4_0` / `Q4_1` / `Q6_K` |
+//!
+//! `Hy-MT3-30B-A3B` (30B MoE) is out of scope: candle's inference efficiency is
+//! only average, so that size needs a dedicated engine — llama.cpp, vLLM or
+//! SGLang.
 //!
 //! What changes between generations is the *checkpoint* (sizes, vocabulary,
 //! quantization), never the code path — `config.json` (or, for a GGUF

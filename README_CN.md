@@ -25,7 +25,12 @@
 | `Hy-MT2-1.8B` / `-FP8` | dense | 120 818 / `Hy18B` | ✅ 端到端实测通过 |
 | `Hy-MT3-1.8B` / `-FP8` | dense | 120 818 / `Hy18B` | ✅ 端到端实测通过 |
 | `Hunyuan-MT-7B`、`HY-MT1.5-7B`、`Hy-MT3-7B`(+FP8) | dense | 128k / `Hunyuan7B` | ✅ 代码路径就绪 |
-| `Hy-MT3-30B-A3B`(+FP8) | **MoE** | 128k / `Hunyuan7B` | ⛔ 未实现 |
+| `Hy-MT3-30B-A3B`(+FP8) | **MoE** | 128k / `Hunyuan7B` | ⛔ 不在支持范围（见下文） |
+
+### 30B-A3B 不在支持范围
+
+`Hy-MT3-30B-A3B` 是 30B MoE（bf16 约 60 GB、FP8 约 30 GB），candle 的推理效率一般，
+这个体量建议直接用 llama.cpp / vLLM / SGLang。本项目聚焦 dense 的 1.8B / 7B。
 
 一切由 `config.json` 驱动（`hunyuan_v1_dense`），所以同架构的版本**不需要改代码**，
 换模型目录即可。1.8B 与 7B 只差规模、词表与模板族；FP8 与 bf16 只差权重的存储方式；

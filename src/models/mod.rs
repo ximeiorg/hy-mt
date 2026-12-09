@@ -5,16 +5,17 @@
 //! the FP8 and bf16 releases differ only in how weights are stored.
 //!
 //! Architectures live in their own module and implement [`CausalLm`], so a
-//! future release with a different structure (e.g. the MoE `Hy-MT3-30B-A3B`)
-//! can be added as a new module without touching the tokenizer, sampler,
-//! generation loop or the translation API.
+//! release with a different structure could be added as a new module without
+//! touching the tokenizer, sampler, generation loop or the translation API.
+//! The MoE `Hy-MT3-30B-A3B` is intentionally out of scope: candle's inference
+//! efficiency is only average, so a 30B model needs a dedicated engine.
 //!
 //! ```text
 //! config.json ──> models::load_model() ──> Box<dyn CausalLm>
 //!                                               │
 //!                     ┌─────────────────────────┴──────────────────────┐
 //!                     │                                                │
-//!          models::hunyuan_dense                             (future) models::hunyuan_moe
+//!          models::hunyuan_dense                          (not planned) models::hunyuan_moe
 //!      Hy-MT3-1.8B / -1.8B-FP8 / 7B / 7B-FP8                   Hy-MT3-30B-A3B
 //! ```
 
@@ -240,9 +241,9 @@ pub fn load_model(dir: impl AsRef<Path>, opts: &ModelOptions) -> Result<Box<dyn 
             Ok(Box::new(hunyuan_dense::HunyuanDense::load(dir, cfg, opts)?))
         }
         ("hunyuan_v1_moe", _) | (_, "HunYuanMoEV1ForCausalLM") => Err(Error::unsupported(
-            "the MoE family (Hy-MT3-30B-A3B) is not implemented yet; \
-             the dense Hy-MT3-1.8B / 7B checkpoints are supported. \
-             Adding it only requires a new module implementing `CausalLm`.",
+            "the MoE family (Hy-MT3-30B-A3B) is out of scope: candle's inference \
+             efficiency is only average, so use llama.cpp, vLLM or SGLang for it. \
+             The dense 1.8B / 7B checkpoints are supported here.",
         )),
         (mt, arch) => Err(Error::unsupported(format!(
             "unknown architecture (model_type = '{mt}', architectures = '{arch}')"

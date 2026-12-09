@@ -31,7 +31,13 @@ transformers required.
 | `Hy-MT2-1.8B` / `-FP8` | dense | 120 818 / `Hy18B` | ✅ verified end to end |
 | `Hy-MT3-1.8B` / `-FP8` | dense | 120 818 / `Hy18B` | ✅ verified end to end |
 | `Hunyuan-MT-7B`, `HY-MT1.5-7B`, `Hy-MT3-7B` (+FP8) | dense | 128k / `Hunyuan7B` | ✅ code path in place |
-| `Hy-MT3-30B-A3B` (+FP8) | **MoE** | 128k / `Hunyuan7B` | ⛔ not implemented |
+| `Hy-MT3-30B-A3B` (+FP8) | **MoE** | 128k / `Hunyuan7B` | ⛔ out of scope (see below) |
+
+### The 30B-A3B is out of scope
+
+`Hy-MT3-30B-A3B` is a 30B MoE (~60 GB bf16, ~30 GB FP8); candle's inference
+efficiency is only average, so use llama.cpp, vLLM or SGLang for that
+checkpoint. This crate targets the dense 1.8B / 7B models.
 
 Everything is driven by `config.json` (`hunyuan_v1_dense`), so a checkpoint of the
 same architecture needs **no code change** — just point it at another directory.
